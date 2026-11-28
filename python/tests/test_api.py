@@ -13,12 +13,16 @@ from urllib.parse import parse_qs, urlsplit
 
 from fastapi.testclient import TestClient
 
-from reversetok._native import native_version
+from reversetok import VERSION
 from reversetok.api import ApiConfig, create_app, create_app_from_env
 from reversetok.store import AttemptStore
 from reversetok.ttencrypt import tt_decrypt_gzip
-from python.tests.test_profiles import PERSONA, REGISTRATION_OVERRIDES
-from python.tests.test_signing import NATIVE_TOKEN
+try:
+    from python.tests.test_profiles import PERSONA, REGISTRATION_OVERRIDES
+    from python.tests.test_signing import NATIVE_TOKEN, SigningTests
+except ModuleNotFoundError:
+    from tests.test_profiles import PERSONA, REGISTRATION_OVERRIDES
+    from tests.test_signing import NATIVE_TOKEN, SigningTests
 
 
 class ApiSignupHandler(http.server.BaseHTTPRequestHandler):
@@ -173,7 +177,7 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(wrong.status_code, 401)
         self.assertEqual(healthy.status_code, 200)
         self.assertEqual(
-            healthy.json(), {"status": "ok", "native_version": native_version()}
+            healthy.json(), {"status": "ok", "native_version": VERSION}
         )
         self.assertEqual(healthy.headers["cache-control"], "no-store")
         self.assertEqual(docs.status_code, 404)
@@ -450,8 +454,6 @@ class ApiTests(unittest.TestCase):
             client.close()
 
     def test_offline_signing_route_uses_native_fixture(self):
-        from python.tests.test_signing import SigningTests
-
         fixture = SigningTests()
         fixture.setUp()
         response = self.client.post(

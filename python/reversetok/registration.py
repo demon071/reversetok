@@ -77,8 +77,8 @@ class DeviceRegistrationClient:
         self.session = session
         self.persona = {
             "appId": "1233",
-            "appVersion": "47.7.2",
-            "versionCode": "2024707020",
+            "appVersion": "48.0.2",
+            "versionCode": "2024800020",
             "model": "Pixel 7",
             "device": "panther",
             "build": "TQ3A.230805.001",

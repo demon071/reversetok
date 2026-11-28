@@ -1,6 +1,7 @@
 import unittest
 
-from reversetok import MetaSecSigner, VERSION
+from reversetok import MetaSecSigner, VERSION, decrypt_argus, f3_is_valid, synthesize_f3
+from reversetok.crypto import ProtoReader
 
 
 NATIVE_TOKEN = "8fvvl9FBuceE7A90navMO3zbvgpdoPlLe3ZZtV3zgyOpBOwwMQDFsUr14jCIVNprkim047xhrRpUonDwpI8crvW0ZqhfT6whDgUCGoWEBM35DRnfMEcjl7DoFjVb1mI84Plw11wjLGsw5u7oZa15v7U4u18BXRCMCtbuqZ068YME4rYokaoOhbEOoZHBgpfUJW2JI5kYfa7HpJvmKkaeFYN8wFdpigQThzfrEdmJlCA4f5XAYrZ7pMTcUUSsq7xXZrLJ+g5LtOMb/xw6FdsTFZI+C50wSL7RUzUG1gJNN7V7tFlzGrJtZGwuGObd9HCrnLmjuDmPvJIqcXq55QM7F6d4wPdO5CziBnWNbG45mnGpJfrxiKbnYOUwgWoPclhsC/PqXg8PSx7cqYEdTkOYblvepkqooNuxZY7rDYXAjkd/z2/KE6lMuaoVNeiYVCeZb421dI3QwrJAuyybvjj7nt04v8cph+nW+sFQWveAeBypdfNB+gwXSVgUdc/XhPV4W315KLM+dpQBURBxex7fUbYf0Sr7h0niMt1tEi24OsjHlHOq853Unpvrx3YYoEIANdlFiWnm7X3xsaB6FbsIbyA09DAnfbTx/V+2vZbUoAETPz2DzNxmnIXcJDIuD0QZDyrRSQ4TjTjtLJ4QCCiW6XgQkoo8z/KY6nl5fd7VDNBWjThvwPUltvZmdmXxBlh0TIq3dl3DLO+RVc+FjND10z0y"
@@ -52,6 +53,26 @@ class SigningTests(unittest.TestCase):
         self.assertEqual(result["method"], "GET")
         self.assertEqual(result["bodyBase64"], "")
         self.assertEqual(self.signer.sign_headers(self.url, **self.options)["X-Argus"], NATIVE_TOKEN)
+
+    def test_default_48_signer_emits_valid_f3_ticket_and_48_fields(self):
+        signer = MetaSecSigner({
+            "deviceId": "7712383534417413645",
+            "installId": "7712383629149767437",
+        })
+        signed = signer.sign_request("https://api16-core-useast5.tiktokv.us/aweme/v1/aweme/post/?aid=1233")
+        proto = decrypt_argus(signed["headers"]["X-Argus"])
+        reader = ProtoReader(proto)
+        fields = {}
+        while (item := reader.next_field()) is not None:
+            field, _wire, val = item
+            fields[field] = val
+        self.assertTrue(f3_is_valid(fields[3]))
+        self.assertEqual(fields[5], b"7712383534417413645")
+        self.assertEqual(fields[7], b"48.0.2")
+        self.assertEqual(fields[8], b"v05.02.09-ov-android")
+        self.assertEqual(fields[9], 0x05020920 << 1)
+        for _ in range(50):
+            self.assertTrue(f3_is_valid(synthesize_f3()))
 
 
 if __name__ == "__main__":

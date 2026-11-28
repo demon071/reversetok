@@ -1,9 +1,10 @@
-"""Pure-Python cryptographic primitives and request signing for TikTok 47.7.2."""
+"""Pure-Python cryptographic primitives and request signing for TikTok 48.0.2 (and 47.7.2)."""
 from __future__ import annotations
 
 import base64
 import hashlib
 import os
+import random
 import struct
 import time
 from typing import Any, Mapping, TypedDict
@@ -12,6 +13,9 @@ from urllib.parse import urlsplit
 VERSION = "0.1.0"
 MASK64 = 0xFFFFFFFFFFFFFFFF
 MASK32 = 0xFFFFFFFF
+
+F3_MID_XOR = 0x6E
+F3_LAST_XOR = 0x84
 
 ARGUS_SIGN_KEY = bytes([
     0xC0, 0x2F, 0x25, 0x0F, 0x86, 0xCC, 0x4F, 0x19, 0x8D, 0x57, 0x06, 0x39, 0x8D, 0x29, 0x2A, 0x8B,
@@ -23,8 +27,8 @@ ARGUS_AES_KEY = bytes([
 ARGUS_AES_IV = bytes([
     0x4D, 0x20, 0x7E, 0xA3, 0x7A, 0x41, 0x9F, 0x7D, 0x62, 0x2F, 0x81, 0xC6, 0xA2, 0xF5, 0x35, 0x94,
 ])
-DEFAULT_HEADER = bytes([0xEC, 0xC5, 0x58, 0x2D, 0x37, 0x01, 0x9C, 0x03, 0x18])
-DEFAULT_TRAILER = bytes([0x48, 0x22, 0x8A, 0x29, 0xA7, 0x9E, 0x78, 0xE0, 0x80, 0x00, 0x00, 0xF5, 0x0D])
+DEFAULT_HEADER = bytes([0xEC, 0xC5, 0x58, 0x2D, 0x37, 0x01, 0x1C, 0x07, 0x18])
+DEFAULT_TRAILER = bytes([0x0D] * 13)
 GORGON_PREFIX = bytes([0x84, 0x04, 0xA0, 0x97, 0x00, 0x00])
 GORGON_KEYSTREAM = bytes([
     0xA7, 0xFD, 0xD6, 0xA3, 0xA4, 0xA7, 0xB6, 0xAF, 0xBB, 0xC5, 0xFD, 0xA4, 0xD7, 0x6E, 0xA4, 0xF0,
@@ -511,16 +515,61 @@ class ProtoReader:
         raise RuntimeError(f"unsupported protobuf wire type {wire}")
 
 
+def f3_is_valid(ticket: int) -> bool:
+    """Validate TikTok 48.x Argus f3 device ticket shape."""
+    if not 0 <= ticket <= MASK32:
+        return False
+    b0 = (ticket >> 24) & 0xFF
+    b1 = (ticket >> 16) & 0xFF
+    b2 = (ticket >> 8) & 0xFF
+    b3 = ticket & 0xFF
+    return (
+        ((b0 ^ b1) & 1) == 1
+        and (b2 & 1) == 1
+        and ((b1 ^ b2) & 0xFE) == F3_MID_XOR
+        and ((b0 ^ b3) & 0xFE) == F3_LAST_XOR
+    )
+
+
+def synthesize_f3(
+    b0: int | None = None,
+    k: int | None = None,
+    last_lsb: int = 0,
+) -> int:
+    """Mint a shape-valid 32-bit TikTok 48.x Argus f3 device ticket."""
+    if b0 is None:
+        b0 = random.getrandbits(8)
+    if k is None:
+        k = random.randrange(1, 256, 2)
+    b0 &= 0xFF
+    k &= 0xFF
+    if k % 2 == 0:
+        raise ValueError(f"f3 needs an odd k (got k=0x{k:02x})")
+    b1 = b0 ^ k
+    b2 = (b1 ^ F3_MID_XOR) | 1
+    b3 = ((b0 ^ F3_LAST_XOR) & 0xFE) | (last_lsb & 1)
+    return (b0 << 24) | (b1 << 16) | (b2 << 8) | b3
+
+
 def resolve_persona(raw: Mapping[str, Any]) -> dict[str, Any]:
+    raw_app_version = raw.get("appVersion")
+    app_version = str(raw_app_version) if raw_app_version is not None else "48.0.2"
+    is_legacy_47 = app_version.startswith("47.")
     p = {
         "deviceId": str(raw.get("deviceId", "")),
         "installId": str(raw.get("installId", "")),
         "appId": str(raw.get("appId", "1233")),
         "licenseId": int(raw.get("licenseId", 2_142_840_551)),
-        "sdkVersion": str(raw.get("sdkVersion", "v05.03.04-ov-android")),
-        "sdkVersionCode": int(raw.get("sdkVersionCode", 0x0503_0420)),
-        "appVersion": str(raw.get("appVersion", "47.7.2")),
-        "versionCode": str(raw.get("versionCode", "2024707020")),
+        "sdkVersion": str(
+            raw.get("sdkVersion", "v05.03.04-ov-android" if is_legacy_47 else "v05.02.09-ov-android")
+        ),
+        "sdkVersionCode": int(
+            raw.get("sdkVersionCode", 0x0503_0420 if is_legacy_47 else 0x0502_0920)
+        ),
+        "appVersion": app_version,
+        "versionCode": str(
+            raw.get("versionCode", "2024707020" if is_legacy_47 else "2024800020")
+        ),
         "model": str(raw.get("model", "Pixel 7")),
         "device": str(raw.get("device", "panther")),
         "build": str(raw.get("build", "TQ3A.230805.001")),
@@ -540,9 +589,9 @@ def resolve_persona(raw: Mapping[str, Any]) -> dict[str, Any]:
         "sessionBlobHex": raw.get("sessionBlobHex"),
         "rsk2Ms": int(raw.get("rsk2Ms", 2)),
         "envSalt32": int(raw.get("envSalt32", 0x4002_0341)),
-        "f23Field2": int(raw.get("f23Field2", 18)),
-        "f23Field4": int(raw.get("f23Field4", 283_211_776)),
-        "f23Field5": int(raw.get("f23Field5", 27_262_976)),
+        "f23Field2": int(raw.get("f23Field2", 18 if is_legacy_47 else 4)),
+        "f23Field4": int(raw.get("f23Field4", 283_211_776 if is_legacy_47 else 0x1001_8000)),
+        "f23Field5": int(raw.get("f23Field5", 27_262_976 if is_legacy_47 else 0x00C0_0000)),
         "f26Tail": raw.get("f26Tail"),
         "f34": raw.get("f34"),
         "f35": raw.get("f35"),
@@ -585,6 +634,8 @@ def build_protobuf(
     p.field_varint(2, 2)
     p.field_varint(3, (nonce & MASK32) << 1)
     p.field_bytes(4, persona["appId"].encode("utf-8"))
+    if not str(persona["appVersion"]).startswith("47.") and persona["deviceId"]:
+        p.field_bytes(5, persona["deviceId"].encode("utf-8"))
     p.field_bytes(6, str(persona["licenseId"]).encode("utf-8"))
     p.field_bytes(7, persona["appVersion"].encode("utf-8"))
     p.field_bytes(8, persona["sdkVersion"].encode("utf-8"))
@@ -742,7 +793,7 @@ def sign_request(
     now_ns = time.time_ns()
     now_sec = int(nowSeconds) if nowSeconds is not None else now_ns // 1_000_000_000
     req_ticket = now_sec * 1000 if nowSeconds is not None else now_ns // 1_000_000
-    resolved_nonce = int(nonce) if nonce is not None else int.from_bytes(os.urandom(4), "big") & 0x7FFFFFFF
+    resolved_nonce = int(nonce) if nonce is not None else (synthesize_f3(last_lsb=0) >> 1)
     rnd4 = bytes.fromhex(rnd4Hex) if rnd4Hex else os.urandom(4)
     if len(rnd4) != 4:
         raise RuntimeError("rnd4 must be 4 bytes")

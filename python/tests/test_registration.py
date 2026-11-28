@@ -7,7 +7,10 @@ import unittest
 from reversetok import MetaSecSigner, WreqSession, tt_decrypt_gzip
 from reversetok.profiles import build_common_params, build_registration_header
 from reversetok.registration import DeviceRegistrationClient, RegistrationResponseError
-from python.tests.test_profiles import COMMON_OVERRIDES, PERSONA, REGISTRATION_OVERRIDES
+try:
+    from python.tests.test_profiles import COMMON_OVERRIDES, PERSONA, REGISTRATION_OVERRIDES
+except ModuleNotFoundError:
+    from tests.test_profiles import COMMON_OVERRIDES, PERSONA, REGISTRATION_OVERRIDES
 
 
 REPLAY = {
